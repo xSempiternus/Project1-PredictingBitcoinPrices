@@ -1,6 +1,8 @@
 # Project1-PredictingBitcoinPrices
 Este proyecto tiene como objetivo desarrollar un modelo predictivo utilizando técnicas de Machine Learning. En este caso específico se utilizó el Bagging para estimar el precio del Bitcoin a partir de datos históricos en funcion del precio y los días.
 
+> **Backtest verificado (dic 2026).** Con una alineación sin mirar el futuro, costos de 0,1 % por operación y comparación contra el mercado, el modelo gana +25,6 % en 214 días, pero **comprar y mantener gana +83,9 %** y una prueba de permutación no distingue sus señales del azar (p = 0,74). Detalle en [Backtest: ¿le gana al mercado?](#backtest-le-gana-al-mercado).
+
 # Requisitos (revisar el archivo requirements.txt)
 
 Python 3.x
@@ -59,6 +61,37 @@ Gráfico final: Se llama a la función simulate() del módulo simulator para gen
     
 Finalmente se guarda el modelo con la extensión .pkl
 
+
+# Backtest: ¿le gana al mercado?
+
+`src/backtest.py` repite el walk-forward del notebook (mismo modelo: 28 árboles de profundidad 2, 20 rezagos, ventana de 150 días, umbral de ±0,5 %) y lo mide contra dos referencias en los mismos días: **comprar y mantener** y un **modelo ingenuo** que predice que mañana el retorno será igual al de hoy.
+
+```
+pip install numpy pandas scikit-learn matplotlib pytest
+python src/backtest.py --grafico reports/backtest.png
+python -m pytest tests
+```
+
+Período evaluado: 2022-12-02 a 2023-07-03 (214 días), costo 0,1 % por operación.
+
+| Estrategia | Retorno total | Sharpe anual | IC 95 % del Sharpe | Caída máxima | Operaciones | Días comprado | Permutación p |
+|---|---:|---:|---|---:|---:|---:|---:|
+| Modelo (Bagging) | +25,6 % | 1,24 | -1,60 a 3,87 | -17,6 % | 8 | 53 % | 0,74 |
+| Modelo (Bagging), sin costos | +26,7 % | 1,27 | -1,55 a 3,91 | -17,6 % | 8 | 53 % | – |
+| Ingenuo: mañana = hoy | +40,4 % | 1,71 | -1,55 a 4,60 | -24,0 % | 85 | 55 % | 0,37 |
+| Comprar y mantener | +83,9 % | 2,48 | -0,35 a 5,11 | -18,7 % | 1 | 100 % | – |
+
+Error del pronóstico (retorno en %): MAE 1,72, RMSE 2,41; acierta la dirección el 48 % de los días.
+
+![Curvas de valor del backtest](reports/backtest.png)
+
+**Cómo se mide.** Sharpe anualizado con 365 días (el mercado no cierra). El intervalo de confianza sale de 5.000 remuestreos por bloques de 10 días, que conservan la autocorrelación de corto plazo. La prueba de permutación reordena al azar las mismas predicciones 2.000 veces: un valor p alto significa que el modelo no elige *cuándo* estar comprado mejor que el azar con la misma cantidad de señales.
+
+**Qué cambió respecto del notebook.**
+- **Fuga del futuro.** El notebook predecía con la fila `i+151` y el simulador compraba al cierre `i+150`, así que el primer rezago que veía el modelo era el retorno de la propia operación (correlación 0,999 con el retorno operado; lo comprueba `test_el_notebook_veia_el_retorno_de_la_operacion`). Con las mismas métricas y costos, esa versión daba Sharpe 1,57 y +38 %; corregida, 1,24 y +25,6 %.
+- **El Sharpe de 1,18 no es comparable.** El notebook lo calcula por operación cerrada, sin anualizar ni costos, y en este período cierra sólo 4 operaciones. `src/simulator.py` reproduce exactamente esa cifra (y el MSE 5,69 y MAE 1,72) con `trade_log` y `sharpe_por_operacion`.
+
+**Conclusión.** En este período alcista el modelo no le gana a quedarse comprado, ni siquiera al ingenuo, y el intervalo del Sharpe es tan ancho que con 214 días no se puede afirmar que su rendimiento ajustado por riesgo sea positivo. Para decir algo más firme hacen falta más años de datos y otros regímenes de mercado (bajista y lateral).
 
 # Análisis y conclusiones
 
