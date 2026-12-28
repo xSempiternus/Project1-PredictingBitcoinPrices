@@ -306,6 +306,8 @@ def grafico(informe: dict[str, object], ruta: str | Path) -> None:
 
     fig, ax = plt.subplots(figsize=(9, 4.5), dpi=120)
     for res in informe["resultados"]:  # type: ignore[union-attr]
+        if res.nombre.endswith("sin costos"):
+            continue  # casi idéntica a la curva con costos; sólo ensucia
         ax.plot(informe["fechas"], np.cumprod(1 + res.ret), label=res.nombre, linewidth=1.6)
     ax.axhline(1, color="0.6", linewidth=0.8)
     ax.set_ylabel("Valor de 1 USD invertido")
