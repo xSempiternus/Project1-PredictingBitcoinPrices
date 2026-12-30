@@ -22,8 +22,10 @@ retorno del día siguiente (ver ``rezago_del_notebook``).
 
 Uso::
 
-    python src/backtest.py                 # tabla en Markdown
+    python src/backtest.py                 # tabla en Markdown y señal de mañana
     python src/backtest.py --grafico reports/backtest.png
+    python src/backtest.py --desde 2023-07-04   # sólo días que el modelo nunca vio
+    python src/backtest.py --hasta 2023-07-03   # el período original del notebook
 """
 
 from __future__ import annotations
@@ -94,12 +96,16 @@ def crear_bagging(semilla: int = SEMILLA):
 
 
 def walk_forward(
-    x: np.ndarray, y: np.ndarray, crear_modelo: Callable[[], object], ventana: int = VENTANA
+    x: np.ndarray,
+    y: np.ndarray,
+    crear_modelo: Callable[[], object],
+    ventana: int = VENTANA,
+    inicio: int = 0,
 ) -> np.ndarray:
-    """Predicción de ``y[d]`` para cada ``d >= ventana`` entrenando sólo con las
-    filas ``d-ventana … d-1``. Devuelve ``NaN`` donde no hay predicción."""
+    """Predicción de ``y[d]`` para cada ``d >= max(ventana, inicio)`` entrenando sólo
+    con las filas ``d-ventana … d-1``. Devuelve ``NaN`` donde no hay predicción."""
     pred = np.full(len(y), np.nan)
-    for d in range(ventana, len(y)):
+    for d in range(max(ventana, inicio), len(y)):
         modelo = crear_modelo()
         modelo.fit(x[d - ventana : d], y[d - ventana : d])
         pred[d] = float(modelo.predict(x[d : d + 1])[0])
@@ -114,6 +120,18 @@ def rezago_del_notebook(x: np.ndarray, ventana: int = VENTANA) -> np.ndarray:
     ``i+ventana`` al ``i+ventana+1``, es decir, el de la propia operación."""
     n = len(x) - ventana - 1
     return np.array([x[i + ventana + 1, 0] for i in range(n)])
+
+
+def predecir_siguiente(
+    cierres: pd.Series, crear_modelo: Callable[[], object] = crear_bagging, ventana: int = VENTANA
+) -> float:
+    """Retorno predicho (en %) del último cierre al siguiente, con la misma receta
+    del walk-forward: entrena con los ``ventana`` días previos cuyo retorno ya se conoce."""
+    y = retornos_modelo(cierres)
+    x = matriz_rezagos(np.append(y, 0.0))  # la última fila trae los rezagos de mañana
+    modelo = crear_modelo()
+    modelo.fit(x[len(y) - ventana : len(y)], y[-ventana:])
+    return float(modelo.predict(x[len(y) :])[0])
 
 
 # ---------------------------------------------------------------- estrategia
@@ -239,12 +257,23 @@ def correr(
     crear_modelo: Callable[[], object] = crear_bagging,
     costo: float = COSTO,
     permutar: bool = True,
+    desde: str | None = None,
+    hasta: str | None = None,
 ) -> dict[str, object]:
+    """Backtest sobre los días con predicción, opcionalmente sólo de ``desde`` a
+    ``hasta`` (fechas del cierre que gana o pierde la posición). Antes de ``desde``
+    se usan los datos para entrenar, como en cualquier otro día."""
+    if hasta is not None:
+        cierres = cierres[: pd.Timestamp(hasta)]
     y = retornos_modelo(cierres)
     x = matriz_rezagos(y)
     r_real = retornos_reales(cierres)
-    pred = walk_forward(x, y, crear_modelo)
+    fechas = cierres.index[1:]  # fecha del cierre al que llega cada retorno
+    inicio = 0 if desde is None else int(np.searchsorted(fechas, pd.Timestamp(desde)))
+    pred = walk_forward(x, y, crear_modelo, inicio=inicio)
     dias = ~np.isnan(pred)
+    if not dias.any():
+        raise ValueError("no quedan días para evaluar en ese período")
     ingenuo = np.concatenate([[np.nan], y[:-1]])  # mañana igual que hoy
 
     r = r_real[dias]
@@ -256,14 +285,14 @@ def correr(
     ]
     error = pred[dias] - y[dias]
     return {
-        "desde": cierres.index[1:][dias][0].date(),
-        "hasta": cierres.index[1:][dias][-1].date(),
+        "desde": fechas[dias][0].date(),
+        "hasta": fechas[dias][-1].date(),
         "dias": int(dias.sum()),
         "mae": float(np.mean(np.abs(error))),
         "rmse": float(np.sqrt(np.mean(error**2))),
         "acierto_direccion": float(np.mean(np.sign(pred[dias]) == np.sign(y[dias]))),
         "resultados": resultados,
-        "fechas": cierres.index[1:][dias],
+        "fechas": fechas[dias],
     }
 
 
@@ -298,6 +327,65 @@ def tabla_markdown(informe: dict[str, object]) -> str:
     return "\n".join(filas)
 
 
+@dataclass
+class Senal:
+    fecha: object
+    """Día que se opera: del cierre del último día de los datos al cierre de éste."""
+    ultimo_cierre: float
+    prediccion: float
+    """Retorno predicho, en %."""
+    comprado: bool
+    """Posición que indica la regla con histéresis del backtest."""
+    cambia: bool
+    """``True`` si la predicción cruza el umbral (la señal es nueva)."""
+    desde_cuando: object
+    """Si no cruza, último día en que la predicción sí cruzó el umbral."""
+
+
+def senal_manana(
+    cierres: pd.Series,
+    crear_modelo: Callable[[], object] = crear_bagging,
+    umbral: float = UMBRAL,
+    max_dias_atras: int = 365,
+) -> Senal:
+    """Señal para el día siguiente al último cierre, con la misma regla del backtest.
+
+    Si la predicción no cruza ``±umbral`` la regla mantiene lo que tenía, así que se
+    recorren los días anteriores (cada uno con su propio walk-forward) hasta el
+    último que sí cruzó."""
+    prediccion = predecir_siguiente(cierres, crear_modelo)
+    fecha = (cierres.index[-1] + pd.Timedelta(days=1)).date()
+    base = dict(fecha=fecha, ultimo_cierre=float(cierres.iloc[-1]), prediccion=prediccion)
+    if abs(prediccion) > umbral:
+        return Senal(**base, comprado=prediccion > umbral, cambia=True, desde_cuando=fecha)
+    for atras in range(1, max_dias_atras + 1):
+        previos = cierres.iloc[:-atras]
+        if len(previos) <= VENTANA + 1:
+            break
+        p = predecir_siguiente(previos, crear_modelo)
+        if abs(p) > umbral:
+            dia = cierres.index[-atras].date()
+            return Senal(**base, comprado=p > umbral, cambia=False, desde_cuando=dia)
+    return Senal(**base, comprado=False, cambia=False, desde_cuando=None)
+
+
+def texto_senal(s: Senal) -> str:
+    accion = "COMPRAR (estar comprado)" if s.comprado else "QUEDARSE FUERA"
+    if s.cambia:
+        motivo = f"la predicción {'supera' if s.comprado else 'baja de'} {_n(UMBRAL if s.comprado else -UMBRAL, '+.1f')} %"
+    elif s.desde_cuando is None:
+        motivo = "ninguna predicción reciente cruzó el umbral"
+    else:
+        motivo = (
+            f"la predicción no cruza ±{_n(UMBRAL, '.1f')} %, así que se mantiene la posición "
+            f"de la última señal ({s.desde_cuando})"
+        )
+    return (
+        f"Señal para el {s.fecha} (último cierre {format(s.ultimo_cierre, ',.0f').replace(',', '.')} USD): "
+        f"{accion}. Retorno predicho {_n(s.prediccion, '+.2f')} %; {motivo}."
+    )
+
+
 def grafico(informe: dict[str, object], ruta: str | Path) -> None:
     import matplotlib
 
@@ -324,12 +412,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--datos", default=RUTA_DATOS, help="CSV de Yahoo Finance")
     parser.add_argument("--grafico", help="ruta del PNG con las curvas de valor")
+    parser.add_argument("--desde", help="evaluar sólo desde esta fecha (AAAA-MM-DD)")
+    parser.add_argument("--hasta", help="ignorar los datos posteriores a esta fecha (AAAA-MM-DD)")
     args = parser.parse_args()
 
-    informe = correr(cargar_precios(args.datos))
+    cierres = cargar_precios(args.datos)
+    informe = correr(cierres, desde=args.desde, hasta=args.hasta)
     print(tabla_markdown(informe))
     if args.grafico:
         grafico(informe, args.grafico)
+    if args.hasta is None:
+        print()
+        print(texto_senal(senal_manana(cierres)))
 
 
 if __name__ == "__main__":

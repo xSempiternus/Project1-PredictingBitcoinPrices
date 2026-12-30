@@ -122,3 +122,46 @@ def test_correr_entrega_las_cuatro_estrategias():
     # el modelo de juguete "primer rezago" es el ingenuo: mismas posiciones
     modelo, _, ingenuo, _ = informe["resultados"]
     np.testing.assert_allclose(modelo.ret, ingenuo.ret)
+
+
+def test_desde_evalua_solo_esos_dias_con_las_mismas_predicciones():
+    cierres = cierres_sinteticos(n=300)
+    completo = bt.correr(cierres, crear_modelo=Promedio, permutar=False)
+    desde = cierres.index[220]
+    parcial = bt.correr(cierres, crear_modelo=Promedio, permutar=False, desde=str(desde.date()))
+    assert parcial["desde"] == desde.date()
+    assert parcial["dias"] == 300 - 220
+    # comprar y mantener en el tramo: mismos retornos diarios que el tramo del completo
+    np.testing.assert_allclose(parcial["resultados"][-1].ret[1:], completo["resultados"][-1].ret[-79:])
+
+
+def test_hasta_ignora_los_datos_posteriores():
+    cierres = cierres_sinteticos(n=300)
+    corto = bt.correr(cierres, crear_modelo=Promedio, permutar=False, hasta=str(cierres.index[249].date()))
+    igual = bt.correr(cierres.iloc[:250], crear_modelo=Promedio, permutar=False)
+    assert corto["hasta"] == cierres.index[249].date()
+    np.testing.assert_allclose(corto["resultados"][0].ret, igual["resultados"][0].ret)
+
+
+def test_prediccion_de_manana_es_la_del_walk_forward():
+    cierres = cierres_sinteticos(n=200)
+    y = bt.retornos_modelo(cierres)
+    pred = bt.walk_forward(bt.matriz_rezagos(y), y, Promedio)
+    for k in (bt.VENTANA, 170, len(y) - 1):
+        # con los cierres 0…k se predice el retorno k (del cierre k al k+1)
+        assert bt.predecir_siguiente(cierres.iloc[: k + 1], Promedio) == pytest.approx(pred[k])
+
+
+def test_senal_cruza_el_umbral_o_mantiene_la_ultima():
+    cierres = cierres_sinteticos(n=200)
+    # momentum de un día: la señal depende de los últimos retornos
+    c = cierres.copy()
+    c.iloc[-1] = c.iloc[-2] * 1.02  # hoy subió 2 %: el primer rezago supera el umbral
+    s = bt.senal_manana(c, PrimerRezago)
+    assert s.comprado and s.cambia and s.fecha == (c.index[-1] + pd.Timedelta(days=1)).date()
+
+    c.iloc[-2] = c.iloc[-3] * 0.97  # ayer bajó 3 %: señal de venta
+    c.iloc[-1] = c.iloc[-2] * 1.001  # hoy casi plano: no cruza, manda la señal de ayer
+    s = bt.senal_manana(c, PrimerRezago)
+    assert not s.comprado and not s.cambia and s.desde_cuando == c.index[-1].date()
+    assert "QUEDARSE FUERA" in bt.texto_senal(s)
