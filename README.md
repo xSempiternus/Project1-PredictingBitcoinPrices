@@ -68,7 +68,7 @@ Finalmente se guarda el modelo con la extensión .pkl
 
 ```
 pip install numpy pandas scikit-learn matplotlib pytest
-python src/backtest.py --grafico reports/backtest.png
+python src/backtest.py --hasta 2023-07-03 --grafico reports/backtest.png
 python -m pytest tests
 ```
 
@@ -92,6 +92,17 @@ Error del pronóstico (retorno en %): MAE 1,72, RMSE 2,41; acierta la dirección
 - **El Sharpe de 1,18 no es comparable.** El notebook lo calcula por operación cerrada, sin anualizar ni costos, y en este período cierra sólo 4 operaciones. `src/simulator.py` reproduce exactamente esa cifra (y el MSE 5,69 y MAE 1,72) con `trade_log` y `sharpe_por_operacion`.
 
 **Conclusión.** En este período alcista el modelo no le gana a quedarse comprado, ni siquiera al ingenuo, y el intervalo del Sharpe es tan ancho que con 214 días no se puede afirmar que su rendimiento ajustado por riesgo sea positivo. Para decir algo más firme hacen falta más años de datos y otros regímenes de mercado (bajista y lateral).
+
+## Fuera de muestra: datos hasta hoy y señal de mañana
+
+El modelo y su umbral se eligieron con los datos de arriba, que terminan el 2023-07-03. Para medirlo en días que nunca vio:
+
+```
+python src/actualizar.py                         # baja los cierres de BTC hasta ayer y muestra la señal de mañana
+python src/backtest.py --desde 2023-07-04        # mismo backtest, sólo desde jul 2023
+```
+
+`actualizar.py` baja las velas diarias de Yahoo Finance (días UTC; la de hoy todavía no cierra), agrega al CSV sólo los días que faltan sin tocar los que ya estaban y no guarda nada si falta algún día. `--desde` sigue entrenando con los 150 días previos a cada día evaluado; sólo cambia qué días entran en la tabla. Sin `--hasta`, `backtest.py` también imprime la señal para el día siguiente al último cierre con la misma regla: compra si el retorno predicho supera +0,5 %, sale si baja de -0,5 % y, si queda entre medio, mantiene la última señal.
 
 # Análisis y conclusiones
 
