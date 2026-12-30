@@ -1,7 +1,7 @@
 # Project1-PredictingBitcoinPrices
 Este proyecto tiene como objetivo desarrollar un modelo predictivo utilizando técnicas de Machine Learning. En este caso específico se utilizó el Bagging para estimar el precio del Bitcoin a partir de datos históricos en funcion del precio y los días.
 
-> **Backtest verificado (dic 2026).** Con una alineación sin mirar el futuro, costos de 0,1 % por operación y comparación contra el mercado, el modelo gana +25,6 % en 214 días, pero **comprar y mantener gana +83,9 %** y una prueba de permutación no distingue sus señales del azar (p = 0,74). Detalle en [Backtest: ¿le gana al mercado?](#backtest-le-gana-al-mercado).
+> **Backtest verificado (dic 2026).** Con una alineación sin mirar el futuro, costos de 0,1 % por operación y comparación contra el mercado, el modelo gana +25,6 % en 214 días, pero **comprar y mantener gana +83,9 %** y una prueba de permutación no distingue sus señales del azar (p = 0,74). Detalle en [Backtest: ¿le gana al mercado?](#backtest-le-gana-al-mercado). **Fuera de muestra** (jul 2023 a dic 2026, días que el modelo nunca vio) pierde -12,4 %, mientras comprar y mantener gana +53,6 %; ver [la tabla](#fuera-de-muestra-datos-hasta-hoy-y-señal-de-mañana).
 
 # Requisitos (revisar el archivo requirements.txt)
 
@@ -103,6 +103,21 @@ python src/backtest.py --desde 2023-07-04        # mismo backtest, sólo desde j
 ```
 
 `actualizar.py` baja las velas diarias de Yahoo Finance (días UTC; la de hoy todavía no cierra), agrega al CSV sólo los días que faltan sin tocar los que ya estaban y no guarda nada si falta algún día. `--desde` sigue entrenando con los 150 días previos a cada día evaluado; sólo cambia qué días entran en la tabla. Sin `--hasta`, `backtest.py` también imprime la señal para el día siguiente al último cierre con la misma regla: compra si el retorno predicho supera +0,5 %, sale si baja de -0,5 % y, si queda entre medio, mantiene la última señal.
+
+Período evaluado: 2023-07-04 a 2026-12-29 (1.275 días), costo 0,1 % por operación. Datos al 2026-12-29.
+
+| Estrategia | Retorno total | Sharpe anual | IC 95 % del Sharpe | Caída máxima | Operaciones | Días comprado | Permutación p |
+|---|---:|---:|---|---:|---:|---:|---:|
+| Modelo (Bagging) | -12,4 % | 0,07 | -0,94 a 1,11 | -61,4 % | 66 | 64 % | 0,75 |
+| Modelo (Bagging), sin costos | -6,4 % | 0,12 | -0,89 a 1,17 | -59,6 % | 66 | 64 % | – |
+| Ingenuo: mañana = hoy | -25,3 % | -0,11 | -1,30 a 1,06 | -56,9 % | 500 | 50 % | 0,57 |
+| Comprar y mantener | +53,6 % | 0,50 | -0,50 a 1,55 | -65,5 % | 1 | 100 % | – |
+
+Error del pronóstico (retorno en %): MAE 1,77, RMSE 2,56; acierta la dirección el 50 % de los días.
+
+![Curvas de valor fuera de muestra](reports/backtest_fuera_de_muestra.png)
+
+**Conclusión fuera de muestra.** En tres años y medio con subidas y caídas fuertes, el modelo termina perdiendo dinero, acierta la dirección lo mismo que una moneda (50 %) y la prueba de permutación vuelve a no distinguirlo del azar (p = 0,75). Estar fuera el 36 % de los días no lo protegió: su caída máxima (-61 %) es casi la del mercado (-66 %). Con estas variables (sólo retornos pasados) el modelo no tiene poder predictivo; usar su señal para operar no está justificado.
 
 # Análisis y conclusiones
 
