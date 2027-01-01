@@ -119,6 +119,12 @@ Error del pronóstico (retorno en %): MAE 1,77, RMSE 2,56; acierta la dirección
 
 **Conclusión fuera de muestra.** En tres años y medio con subidas y caídas fuertes, el modelo termina perdiendo dinero, acierta la dirección lo mismo que una moneda (50 %) y la prueba de permutación vuelve a no distinguirlo del azar (p = 0,75). Estar fuera el 36 % de los días no lo protegió: su caída máxima (-61 %) es casi la del mercado (-66 %). Con estas variables (sólo retornos pasados) el modelo no tiene poder predictivo; usar su señal para operar no está justificado.
 
+# App: repartir un aporte mensual
+
+https://xsempiternus.github.io/Project1-PredictingBitcoinPrices/ (se instala en el celular desde el menú del navegador). También por terminal: `python src/aporte.py 100000`.
+
+Los porcentajes son fijos (`ETAPAS` en `src/aporte.py`); el modelo sólo decide si la parte de Bitcoin se compra o va al destino estable. `.github/workflows/app.yml` recalcula la señal varias veces al día y publica `web/`. El monto se guarda sólo en el dispositivo. No es asesoría financiera.
+
 # Análisis y conclusiones
 
 
